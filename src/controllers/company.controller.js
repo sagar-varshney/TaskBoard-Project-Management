@@ -1,6 +1,5 @@
 const bcrypt = require("bcryptjs");
 const { pool } = require("../config/db");
-const { ensureTenantSchema } = require("../config/tenant-schema");
 const AppError = require("../utils/app-error");
 const logger = require("../utils/logger");
 
@@ -56,7 +55,6 @@ function validateCompanyAdmin(body) {
 
 async function createCompanyWithAdmin(req, res, next) {
   try {
-    await ensureTenantSchema(req);
     const input = validateCompanyAdmin(req.body);
     const connection = await pool.getConnection();
 

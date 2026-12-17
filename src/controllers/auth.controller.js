@@ -2,23 +2,10 @@ const bcrypt = require("bcryptjs");
 const crypto = require("crypto");
 const { pool } = require("../config/db");
 const { config } = require("../config/env");
-const { ensureTenantSchema } = require("../config/tenant-schema");
 const AppError = require("../utils/app-error");
 const { signToken } = require("../utils/jwt");
 const logger = require("../utils/logger");
-const { timeRequestPhase } = require("../utils/request-timing");
-
-async function ensureLoginAttemptTable() {
-  await pool.execute(
-    `CREATE TABLE IF NOT EXISTS auth_login_attempts (
-       email VARCHAR(255) PRIMARY KEY,
-       failed_count INT UNSIGNED NOT NULL DEFAULT 0,
-       first_failed_at TIMESTAMP NULL DEFAULT NULL,
-       locked_until TIMESTAMP NULL DEFAULT NULL,
-       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-     )`
-  );
-}
+const { executeTimedQuery, timeRequestPhase } = require("../utils/request-timing");
 
 function tokenCookieOptions(maxAgeSeconds) {
   const options = [
@@ -71,9 +58,8 @@ function clearAuthCookie(res) {
   appendCookie(res, `${config.auth.csrfCookieName}=; ${readableCookieOptions(0)}`);
 }
 
-async function getLoginAttempt(email) {
-  await ensureLoginAttemptTable();
-  const [rows] = await pool.execute(
+async function getLoginAttempt(email, req) {
+  const [rows] = await executeTimedQuery(pool, req, "login_lock_lookup",
     `SELECT email, failed_count, first_failed_at, locked_until
      FROM auth_login_attempts
      WHERE email = ?`,
@@ -84,7 +70,6 @@ async function getLoginAttempt(email) {
 }
 
 async function resetLoginAttempts(email) {
-  await ensureLoginAttemptTable();
   await pool.execute(
     "DELETE FROM auth_login_attempts WHERE email = ?",
     [email]
@@ -92,8 +77,7 @@ async function resetLoginAttempts(email) {
 }
 
 async function recordFailedLogin(email, req) {
-  await ensureLoginAttemptTable();
-  const attempt = await getLoginAttempt(email);
+  const attempt = await getLoginAttempt(email, req);
   const now = Date.now();
   const windowMs = config.auth.failedLoginWindowMinutes * 60 * 1000;
   const firstFailedAt = attempt?.first_failed_at ? new Date(attempt.first_failed_at).getTime() : now;
@@ -128,8 +112,8 @@ async function recordFailedLogin(email, req) {
   });
 }
 
-async function assertLoginNotLocked(email) {
-  const attempt = await getLoginAttempt(email);
+async function assertLoginNotLocked(email, req) {
+  const attempt = await getLoginAttempt(email, req);
 
   if (attempt?.locked_until && new Date(attempt.locked_until).getTime() > Date.now()) {
     throw new AppError("Too many failed login attempts. Please try again later.", 423);
@@ -163,7 +147,6 @@ function validateLoginInput(body) {
 
 async function register(req, res, next) {
   try {
-    await ensureTenantSchema(req);
 
     if (!config.auth.allowPublicRegistration) {
       throw new AppError("Public registration is disabled. Please contact an administrator for access.", 403);
@@ -221,13 +204,12 @@ async function register(req, res, next) {
 
 async function login(req, res, next) {
   try {
-    await ensureTenantSchema(req);
     validateLoginInput(req.body);
 
     const { email, password } = req.body;
     const normalizedEmail = email.toLowerCase().trim();
 
-    await timeRequestPhase(req, "loginLockCheck", () => assertLoginNotLocked(normalizedEmail));
+    await timeRequestPhase(req, "loginLockCheck", () => assertLoginNotLocked(normalizedEmail, req));
 
     const [rows] = await timeRequestPhase(req, "loginUserLookup", () => pool.execute(
       `SELECT id, company_id, email, password_hash, first_name, last_name, role, token_version

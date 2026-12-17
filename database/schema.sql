@@ -9,6 +9,17 @@ CREATE TABLE IF NOT EXISTS companies (
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 );
 
+INSERT IGNORE INTO companies (id, name, slug)
+VALUES (1, 'Default Workspace', 'default-workspace');
+
+CREATE TABLE IF NOT EXISTS auth_login_attempts (
+  email VARCHAR(255) PRIMARY KEY,
+  failed_count INT UNSIGNED NOT NULL DEFAULT 0,
+  first_failed_at TIMESTAMP NULL DEFAULT NULL,
+  locked_until TIMESTAMP NULL DEFAULT NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
 -- Stores login accounts. deleted_at enables soft delete: the row stays, but the user is treated as inactive.
 CREATE TABLE IF NOT EXISTS users (
   id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,

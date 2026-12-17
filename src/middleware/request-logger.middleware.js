@@ -50,7 +50,6 @@ function requestLogger(req, res, next) {
         statusCode: res.statusCode,
         instanceAgeMsAtRequestStart: Math.round(startedAt),
         durationMs,
-        tenantSchemaState: req.tenantSchemaState,
         timingsMs: req.timingsMs
       });
     }
