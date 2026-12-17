@@ -1,4 +1,5 @@
 const { pool } = require("../config/db");
+const { timeRequestPhase } = require("../utils/request-timing");
 const AppError = require("../utils/app-error");
 const logger = require("../utils/logger");
 
@@ -21,7 +22,7 @@ async function listTeams(req, res, next) {
       values.push(req.query.projectId);
     }
 
-    const [teams] = await pool.execute(
+    const [teams] = await timeRequestPhase(req, "boardQuery", () => pool.execute(
       `SELECT
          t.id, t.company_id, t.project_id, t.name, t.description, t.created_at, t.updated_at,
          COUNT(m.user_id) AS member_count
@@ -31,7 +32,7 @@ async function listTeams(req, res, next) {
        GROUP BY t.id
        ORDER BY t.created_at DESC`,
       values
-    );
+    ));
 
     res.json({ teams });
   } catch (error) {

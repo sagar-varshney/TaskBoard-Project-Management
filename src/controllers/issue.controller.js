@@ -1,4 +1,5 @@
 const { pool } = require("../config/db");
+const { timeRequestPhase } = require("../utils/request-timing");
 const AppError = require("../utils/app-error");
 const { summarizeTicket } = require("../services/gemini.service");
 const logger = require("../utils/logger");
@@ -158,12 +159,12 @@ async function listIssues(req, res, next) {
       values.push(req.query.status);
     }
 
-    const [tickets] = await pool.execute(
+    const [tickets] = await timeRequestPhase(req, "boardQuery", () => pool.execute(
       `${ticketSelect}
        WHERE ${filters.join(" AND ")}
        ORDER BY i.created_at DESC`,
       values
-    );
+    ));
 
     res.json({ tickets });
   } catch (error) {

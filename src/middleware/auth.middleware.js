@@ -4,6 +4,7 @@ const { config } = require("../config/env");
 const { ensureTenantSchema } = require("../config/tenant-schema");
 const AppError = require("../utils/app-error");
 const logger = require("../utils/logger");
+const { timeRequestPhase } = require("../utils/request-timing");
 
 function readCookie(req, name) {
   const cookieHeader = req.headers.cookie || "";
@@ -49,15 +50,15 @@ async function authenticate(req, res, next) {
     const token = hasBearerToken ? authHeader.split(" ")[1] : cookieToken;
     // jwt.verify checks the signature and expiry using the same secret used during login/register.
     const payload = jwt.verify(token, config.jwt.secret);
-    await ensureTenantSchema();
+    await ensureTenantSchema(req);
 
     // Soft-deleted users are blocked even if they still have an old valid token.
-    const [rows] = await pool.execute(
+    const [rows] = await timeRequestPhase(req, "authUserLookup", () => pool.execute(
       `SELECT id, company_id, email, first_name, last_name, role, token_version, created_at
        FROM users
        WHERE id = ? AND deleted_at IS NULL`,
       [payload.userId]
-    );
+    ));
 
     if (rows.length === 0) {
       throw new AppError("User no longer exists", 401);

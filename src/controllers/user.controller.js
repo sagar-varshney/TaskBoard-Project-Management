@@ -1,5 +1,6 @@
 const bcrypt = require("bcryptjs");
 const { pool } = require("../config/db");
+const { timeRequestPhase } = require("../utils/request-timing");
 const AppError = require("../utils/app-error");
 const logger = require("../utils/logger");
 
@@ -82,13 +83,13 @@ async function listBlockedUsers(req, res, next) {
 async function listAssignableUsers(req, res, next) {
   try {
     const companyId = requireCompany(req);
-    const [users] = await pool.execute(
+    const [users] = await timeRequestPhase(req, "boardQuery", () => pool.execute(
       `SELECT id, first_name, last_name, role
        FROM users
        WHERE company_id = ? AND deleted_at IS NULL
        ORDER BY first_name ASC, last_name ASC`,
       [companyId]
-    );
+    ));
 
     res.json({ users });
   } catch (error) {

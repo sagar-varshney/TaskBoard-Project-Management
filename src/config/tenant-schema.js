@@ -1,7 +1,52 @@
+const { performance } = require("node:perf_hooks");
 const { pool } = require("./db");
 const logger = require("../utils/logger");
+const { elapsedMs, instanceId, timeRequestPhase } = require("../utils/request-timing");
 
 let tenantSchemaPromise;
+let tenantSchemaReady = false;
+let firstQueryAttempt = true;
+
+async function createCompaniesTable(req) {
+  const sql = `CREATE TABLE IF NOT EXISTS companies (
+    id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+    name VARCHAR(150) NOT NULL,
+    slug VARCHAR(80) NOT NULL UNIQUE,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+  )`;
+
+  if (!firstQueryAttempt) {
+    return pool.execute(sql);
+  }
+
+  firstQueryAttempt = false;
+  const startedAt = performance.now();
+  let connection;
+  let connectionMs;
+  let queryStartedAt;
+  let outcome = "error";
+  try {
+    connection = await pool.getConnection();
+    connectionMs = elapsedMs(startedAt);
+    queryStartedAt = performance.now();
+    await connection.execute(sql);
+    outcome = "ok";
+  } finally {
+    const durationMs = elapsedMs(startedAt);
+    const queryMs = queryStartedAt === undefined ? undefined : elapsedMs(queryStartedAt);
+    connection?.release();
+    logger.info("tidb_first_query_timing", {
+      instanceId,
+      requestId: req.requestId,
+      step: "tenant_companies_table",
+      outcome,
+      durationMs,
+      connectionMs,
+      queryMs
+    });
+  }
+}
 
 async function columnExists(tableName, columnName) {
   const [rows] = await pool.execute(
@@ -52,18 +97,19 @@ async function convertProjectKeyToCompanyUnique() {
   }
 }
 
-async function ensureTenantSchema() {
+async function ensureTenantSchema(req) {
+  if (req.timingsMs) {
+    req.tenantSchemaState = tenantSchemaReady ? "ready" : tenantSchemaPromise ? "shared" : "initializing";
+  }
+
+  return timeRequestPhase(req, "tenantSchema", () => initializeTenantSchema(req));
+}
+
+function initializeTenantSchema(req) {
   if (!tenantSchemaPromise) {
+    const startedAt = performance.now();
     tenantSchemaPromise = (async () => {
-      await pool.execute(
-        `CREATE TABLE IF NOT EXISTS companies (
-           id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
-           name VARCHAR(150) NOT NULL,
-           slug VARCHAR(80) NOT NULL UNIQUE,
-           created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-           updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-         )`
-      );
+      await createCompaniesTable(req);
 
       await pool.execute(
         `INSERT IGNORE INTO companies (id, name, slug)
@@ -90,11 +136,20 @@ async function ensureTenantSchema() {
 
       await convertProjectKeyToCompanyUnique();
 
+      tenantSchemaReady = true;
       logger.info("tenant_schema_ready", {
-        companyScope: "enabled"
+        companyScope: "enabled",
+        instanceId,
+        requestId: req.requestId,
+        durationMs: elapsedMs(startedAt)
       });
     })().catch((error) => {
       tenantSchemaPromise = null;
+      logger.info("tenant_schema_init_failed", {
+        instanceId,
+        requestId: req.requestId,
+        durationMs: elapsedMs(startedAt)
+      });
       throw error;
     });
   }

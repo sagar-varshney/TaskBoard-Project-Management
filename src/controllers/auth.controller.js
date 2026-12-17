@@ -6,6 +6,7 @@ const { ensureTenantSchema } = require("../config/tenant-schema");
 const AppError = require("../utils/app-error");
 const { signToken } = require("../utils/jwt");
 const logger = require("../utils/logger");
+const { timeRequestPhase } = require("../utils/request-timing");
 
 async function ensureLoginAttemptTable() {
   await pool.execute(
@@ -162,7 +163,7 @@ function validateLoginInput(body) {
 
 async function register(req, res, next) {
   try {
-    await ensureTenantSchema();
+    await ensureTenantSchema(req);
 
     if (!config.auth.allowPublicRegistration) {
       throw new AppError("Public registration is disabled. Please contact an administrator for access.", 403);
@@ -220,20 +221,20 @@ async function register(req, res, next) {
 
 async function login(req, res, next) {
   try {
-    await ensureTenantSchema();
+    await ensureTenantSchema(req);
     validateLoginInput(req.body);
 
     const { email, password } = req.body;
     const normalizedEmail = email.toLowerCase().trim();
 
-    await assertLoginNotLocked(normalizedEmail);
+    await timeRequestPhase(req, "loginLockCheck", () => assertLoginNotLocked(normalizedEmail));
 
-    const [rows] = await pool.execute(
+    const [rows] = await timeRequestPhase(req, "loginUserLookup", () => pool.execute(
       `SELECT id, company_id, email, password_hash, first_name, last_name, role, token_version
        FROM users
        WHERE email = ? AND deleted_at IS NULL`,
       [normalizedEmail]
-    );
+    ));
 
     if (rows.length === 0) {
       await recordFailedLogin(normalizedEmail, req);
@@ -241,14 +242,14 @@ async function login(req, res, next) {
     }
 
     const user = rows[0];
-    const passwordMatches = await bcrypt.compare(password, user.password_hash);
+    const passwordMatches = await timeRequestPhase(req, "passwordCheck", () => bcrypt.compare(password, user.password_hash));
 
     if (!passwordMatches) {
       await recordFailedLogin(normalizedEmail, req);
       throw new AppError("Invalid email or password", 401);
     }
 
-    await resetLoginAttempts(normalizedEmail);
+    await timeRequestPhase(req, "loginResetAttempts", () => resetLoginAttempts(normalizedEmail));
     // Never send password_hash back to the frontend.
     delete user.password_hash;
     const token = signToken(user);

@@ -1,4 +1,5 @@
 const { pool } = require("../config/db");
+const { timeRequestPhase } = require("../utils/request-timing");
 const AppError = require("../utils/app-error");
 const logger = require("../utils/logger");
 
@@ -14,13 +15,13 @@ async function listProjects(req, res, next) {
   try {
     const companyId = requireCompany(req);
     // Every authenticated user can see projects so they can create/view tickets.
-    const [projects] = await pool.execute(
+    const [projects] = await timeRequestPhase(req, "boardQuery", () => pool.execute(
       `SELECT id, company_id, project_key, name, description, owner_id, created_at, updated_at
        FROM projects
        WHERE company_id = ?
        ORDER BY created_at DESC`,
       [companyId]
-    );
+    ));
 
     res.json({ projects });
   } catch (error) {

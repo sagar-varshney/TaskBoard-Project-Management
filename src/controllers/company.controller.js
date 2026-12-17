@@ -56,7 +56,7 @@ function validateCompanyAdmin(body) {
 
 async function createCompanyWithAdmin(req, res, next) {
   try {
-    await ensureTenantSchema();
+    await ensureTenantSchema(req);
     const input = validateCompanyAdmin(req.body);
     const connection = await pool.getConnection();
 

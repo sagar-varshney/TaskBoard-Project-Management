@@ -1,4 +1,5 @@
 const { pool } = require("../config/db");
+const { timeRequestPhase } = require("../utils/request-timing");
 const AppError = require("../utils/app-error");
 const logger = require("../utils/logger");
 
@@ -24,13 +25,13 @@ async function listSprints(req, res, next) {
       values.push(req.query.projectId);
     }
 
-    const [sprints] = await pool.execute(
+    const [sprints] = await timeRequestPhase(req, "boardQuery", () => pool.execute(
       `SELECT s.id, s.company_id, s.project_id, s.name, s.goal, s.start_date, s.end_date, s.status, s.created_at, s.updated_at
        FROM sprints s
        WHERE ${filters.join(" AND ")}
        ORDER BY s.created_at DESC`,
       values
-    );
+    ));
 
     res.json({ sprints });
   } catch (error) {
